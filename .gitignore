@@ -1,0 +1,9 @@
+/docs/
+/lib/
+/bin/
+/out/
+/.shards/
+/.claude/
+*.dwarf
+shard.lock
+bench-suite

@@ -1,0 +1,17 @@
+name: unicode_width
+version: 1.0.0
+
+authors:
+  - shpeckman
+
+description: |
+  Terminal cell widths of code points and text, by kitty's algorithm:
+  Unicode 18.0.0 grapheme clusters, escape sequences and streamed input,
+  without allocations.
+
+crystal: ">= 1.22.0"
+
+license: MIT
+
+scripts:
+  postinstall: test -f src/unicode_width/data/tables.bin || crystal run tools/gen_tables.cr
