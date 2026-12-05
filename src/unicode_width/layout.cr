@@ -4,7 +4,7 @@ module UnicodeWidth
   private TAB   = 0x09_u8
   private BS    = 0x08_u8
   private CR    = 0x0D_u8
-  private SPACE = 0x20
+  private SPACE =    0x20
 
   # Sets where `UnicodeWidth.pad` places text in its cells.
   enum Align
@@ -139,8 +139,8 @@ module UnicodeWidth
   # `ArgumentError` when *tab* is less than 1.
   #
   # ```
-  # UnicodeWidth.expand_tabs("a\tb")          # => "a       b"
-  # UnicodeWidth.expand_tabs("漢\tb", tab: 4)  # => "漢  b"
+  # UnicodeWidth.expand_tabs("a\tb")         # => "a       b"
+  # UnicodeWidth.expand_tabs("漢\tb", tab: 4) # => "漢  b"
   # UnicodeWidth.expand_tabs("\tx", from: 6) # => "  x"
   # ```
   def self.expand_tabs(text : String, tab : Int32 = 8, from : Int32 = 0, policy : Policy = Policy.new) : String
