@@ -6,6 +6,10 @@ module UnicodeWidth
   private CR    = 0x0D_u8
   private SPACE =    0x20
 
+  # The widest tab stops `.expand_tabs` sizes its string for up front. Tabs that take less than
+  # they could, as after a backspace, waste up to this many bytes each.
+  private MAX_BOUNDED_TAB = 64
+
   # Sets where `UnicodeWidth.pad` places text in its cells.
   enum Align
     Left
@@ -49,7 +53,9 @@ module UnicodeWidth
     bytes = text.to_slice
     cut, tail = cut(bytes, cells, tail, policy)
     return text if cut < 0
-    String.build(cut &+ tail.bytesize) { |io| cut_off(io, bytes, cut, tail, policy) }
+    size = cut.to_i64 + tail.bytesize
+    each_escape(bytes, cut) { |_, escape| size += escape } if policy.escapes?
+    build(size) { |buffer| cut_off(buffer, bytes, cut, tail, policy) }
   end
 
   # Writes *text* to *io*, cut as `.truncate` cuts it.
@@ -76,7 +82,7 @@ module UnicodeWidth
   def self.pad(text : String, cells : Int32, align : Align = Align::Left, policy : Policy = Policy.new) : String
     left, right, split = padding(text, cells, align, policy)
     return text if left == 0 && right == 0
-    String.build(text.bytesize &+ left &+ right) { |io| padded(io, text, left, right, split) }
+    build(text.bytesize.to_i64 + left + right) { |buffer| padded(buffer, text, left, right, split) }
   end
 
   # Writes *text* to *io*, padded as `.pad` pads it.
@@ -145,31 +151,22 @@ module UnicodeWidth
   # ```
   def self.expand_tabs(text : String, tab : Int32 = 8, from : Int32 = 0, policy : Policy = Policy.new) : String
     check_tab(tab)
-    return text unless text.byte_index(TAB)
-    String.build(text.bytesize &+ tab) { |io| expand_tabs(io, text, tab, from, policy) }
+    bytes = text.to_slice
+    tabs = bytes.count(TAB)
+    return text if tabs == 0
+    return String.build { |io| expanded(io, bytes, tab, from, policy) } if tab > MAX_BOUNDED_TAB
+    build(bytes.size + tabs.to_i64 * (tab &- 1)) { |buffer| expanded(buffer, bytes, tab, from, policy) }
   end
 
   # Writes *text* to *io*, with tabs expanded as `.expand_tabs` expands them.
   def self.expand_tabs(io : IO, text : String, tab : Int32 = 8, from : Int32 = 0, policy : Policy = Policy.new) : Nil
     check_tab(tab)
     bytes = text.to_slice
-    unless text.byte_index(TAB)
+    if text.byte_index(TAB)
+      expanded(io, bytes, tab, from, policy)
+    else
       io.write(bytes)
-      return
     end
-    at = from
-    run = 0
-    Engine.walk(bytes, policy) do |offset, size, width|
-      byte = bytes.unsafe_fetch(offset)
-      to = advance(at, byte, width, tab)
-      if byte == TAB && width == 0
-        io.write(bytes[run, offset &- run])
-        (to &- at).times { io << ' ' }
-        run = offset &+ 1
-      end
-      at = to
-    end
-    io.write(bytes[run, bytes.size &- run])
   end
 
   private def self.check_tab(tab : Int32) : Nil
@@ -185,6 +182,41 @@ module UnicodeWidth
     when CR  then 0
     when BS  then at > 0 ? at &- 1 : 0
     else          at
+    end
+  end
+
+  # The output of a method that returns a `String`: takes the calls the writers below make on an
+  # `IO`, and raises rather than write past its end. A struct, so the writers return it.
+  private struct Buffer
+    def initialize(@bytes : Bytes)
+      @size = 0
+    end
+
+    getter size : Int32
+
+    def write(bytes : Bytes) : Nil
+      bytes.copy_to(@bytes[@size, bytes.size])
+      @size &+= bytes.size
+    end
+
+    def <<(text : String) : self
+      write(text.to_slice)
+      self
+    end
+
+    def <<(char : Char) : self
+      @bytes[@size] = char.ord.to_u8
+      @size &+= 1
+      self
+    end
+  end
+
+  # Returns the text the block writes to a `Buffer` of *capacity* bytes. An exact *capacity* makes
+  # the string in one allocation; a larger one adds a shrinking one.
+  private def self.build(capacity : Int64, & : Buffer -> Buffer) : String
+    String.new(capacity) do |ptr|
+      buffer = yield Buffer.new(ptr.to_slice(capacity.to_i32))
+      {buffer.size, 0}
     end
   end
 
@@ -205,11 +237,11 @@ module UnicodeWidth
     {-1, tail}
   end
 
-  private def self.cut_off(io : IO, bytes : Bytes, cut : Int32, tail : String, policy : Policy) : Nil
+  private def self.cut_off(io : T, bytes : Bytes, cut : Int32, tail : String, policy : Policy) : T forall T
     io.write(bytes[0, cut])
     io << tail
-    return unless policy.escapes?
-    each_escape(bytes, cut) { |start, size| io.write(bytes[start, size]) }
+    each_escape(bytes, cut) { |start, size| io.write(bytes[start, size]) } if policy.escapes?
+    io
   end
 
   # Yields `{offset, size}` of every escape sequence in *bytes* from *from* on, wherever clusters
@@ -281,11 +313,29 @@ module UnicodeWidth
     engine.total
   end
 
-  private def self.padded(io : IO, text : String, left : Int32, right : Int32, split : Int32) : Nil
+  private def self.padded(io : T, text : String, left : Int32, right : Int32, split : Int32) : T forall T
     bytes = text.to_slice
     left.times { io << ' ' }
     io.write(bytes[0, split])
     right.times { io << ' ' }
     io.write(bytes[split, bytes.size &- split])
+    io
+  end
+
+  private def self.expanded(io : T, bytes : Bytes, tab : Int32, from : Int32, policy : Policy) : T forall T
+    at = from
+    run = 0
+    Engine.walk(bytes, policy) do |offset, _, width|
+      byte = bytes.unsafe_fetch(offset)
+      to = advance(at, byte, width, tab)
+      if byte == TAB && width == 0
+        io.write(bytes[run, offset &- run])
+        (to &- at).times { io << ' ' }
+        run = offset &+ 1
+      end
+      at = to
+    end
+    io.write(bytes[run, bytes.size &- run])
+    io
   end
 end
