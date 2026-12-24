@@ -22,5 +22,11 @@ Bench::SAMPLES.each do |name, line|
       UnicodeWidth.pad(io, line, cells &+ 20, :center)
       Bench.keep(io.pos)
     end
+    job.report("expand_tabs(String) spaces as tabs") { Bench.keep(UnicodeWidth.expand_tabs(tabbed).bytesize) }
+    job.report("expand_tabs(IO, String) spaces as tabs") do
+      io.clear
+      UnicodeWidth.expand_tabs(io, tabbed)
+      Bench.keep(io.pos)
+    end
   end
 end

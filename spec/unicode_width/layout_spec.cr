@@ -222,3 +222,42 @@ describe "UnicodeWidth.expand_tabs" do
     expect_raises(ArgumentError) { UnicodeWidth.expand_tabs("a\tb", tab: 0) }
   end
 end
+
+describe "UnicodeWidth layout" do
+  texts = [
+    "", "\t", "hello world", "a\tb\t\tc", "漢字\tかな", "e\u{0301}\t\u{1F469}\u{200D}\u{1F4BB}x",
+    "\e[1mbold\t\e[31mred\e[0m tail\e[0m", "\e]8;;http://x\e\\li\tnk\e]8;;\e\\", "a\e[3\t1mb", "ab\e[",
+    "\u{0600}123", "ab\b\b\t\tc\rd\t", String.new(Bytes[0x61, 0xFF, 0x09, 0xE6, 0xBC]),
+  ]
+  policies = [
+    UnicodeWidth::Policy.new, UnicodeWidth::Policy.new(ambiguous: 2),
+    UnicodeWidth::Policy.new(graphemes: false), UnicodeWidth::Policy.new(escapes: false),
+  ]
+
+  it "returns the bytes it writes to an IO" do
+    texts.each_cartesian(policies) do |text, policy|
+      {-1, 0, 1, 3, 8, 40}.each do |cells|
+        {"", "…", "漢字"}.each do |tail|
+          written = String.build { |io| UnicodeWidth.truncate(io, text, cells, tail, policy) }
+          UnicodeWidth.truncate(text, cells, tail, policy).to_slice.should eq(written.to_slice)
+        end
+        UnicodeWidth::Align.each do |align|
+          written = String.build { |io| UnicodeWidth.pad(io, text, cells, align, policy) }
+          UnicodeWidth.pad(text, cells, align, policy).to_slice.should eq(written.to_slice)
+        end
+      end
+      {1, 4, 8, 64, 65, 1000}.each do |tab|
+        {0, 3, 63}.each do |from|
+          written = String.build { |io| UnicodeWidth.expand_tabs(io, text, tab, from, policy) }
+          UnicodeWidth.expand_tabs(text, tab, from, policy).to_slice.should eq(written.to_slice)
+        end
+      end
+    end
+  end
+
+  it "returns strings that know their size" do
+    UnicodeWidth.truncate("漢字かな", 5).size.should eq(3)
+    UnicodeWidth.pad("漢字", 6).size.should eq(4)
+    UnicodeWidth.expand_tabs("漢\t字", tab: 4).size.should eq(4)
+  end
+end
