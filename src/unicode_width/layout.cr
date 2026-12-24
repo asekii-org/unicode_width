@@ -152,9 +152,10 @@ module UnicodeWidth
   def self.expand_tabs(text : String, tab : Int32 = 8, from : Int32 = 0, policy : Policy = Policy.new) : String
     check_tab(tab)
     bytes = text.to_slice
-    tabs = bytes.count(TAB)
-    return text if tabs == 0
-    return String.build { |io| expanded(io, bytes, tab, from, policy) } if tab > MAX_BOUNDED_TAB
+    first = bytes.index(TAB)
+    return text unless first
+    return String.build(bytes.size) { |io| expanded(io, bytes, tab, from, policy) } if tab > MAX_BOUNDED_TAB
+    tabs = bytes[first..].count(TAB)
     build(bytes.size + tabs.to_i64 * (tab &- 1)) { |buffer| expanded(buffer, bytes, tab, from, policy) }
   end
 
